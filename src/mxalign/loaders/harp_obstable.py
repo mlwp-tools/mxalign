@@ -14,9 +14,17 @@ COORDS = {
     "code": "SID",
     "altitude": "elev",
 }
+POSITION = ["code", "latitude", "longitude", "altitude"]
+
 
 @register_loader
 class ObstableLoader(BaseLoader):
+    """Station observations from harp obstable sqlite files (table SYNOP).
+
+    One point per station position: every report keeps the position (lat, lon, elev) it was reported with, and a
+    station that moved (e.g. over a multi-month file) gets one point per position, all with its `code`. A station that
+    never moved gives exactly one point, as before. Optional `start_date` / `end_date` ("YYYY-MM-DD") filter the reports.
+    """
 
     name = "harp-obstable"
 
@@ -24,117 +32,51 @@ class ObstableLoader(BaseLoader):
     time = Time.OBSERVATION
     uncertainty = Uncertainty.DETERMINISTIC
 
-
     def _load(self):
         files = [self.files] if isinstance(self.files, str) else self.files
-        if len(files) > 1:
-            # Merge at the DataFrame level so station metadata stays 1-D
-            # regardless of whether the two files have the same station set.
-            dfs = []
-            codes_ds = None
-            for f in files:
-                conn = sqlite3.connect(f)
-                c = pd.read_sql(
-                    "SELECT SID as code, MIN(lat) AS latitude, MIN(lon) AS longitude, elev as altitude FROM SYNOP GROUP BY SID",
-                    conn, index_col="code"
-                ).to_xarray()
-                if codes_ds is None:
-                    codes_ds = c
-                else:
-                    # merge station metadata (union of stations)
-                    codes_ds = xr.concat([codes_ds, c], dim="code").drop_duplicates("code")
-
-                variables = self.variables if self.variables is not None else [
-                    v for v in pd.read_sql_query("SELECT * FROM SYNOP LIMIT 0", conn).columns
-                    if v not in COORDS.values()
-                ]
-                where_clauses = []
-                start_date = self.kwargs.get("start_date")
-                end_date   = self.kwargs.get("end_date")
-                if start_date:
-                    where_clauses.append(f"validdate >= {int(pd.Timestamp(start_date).timestamp())}")
-                if end_date:
-                    where_clauses.append(f"validdate < {int(pd.Timestamp(end_date).timestamp())}")
-                where = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
-                quoted_variables = ", ".join(f'"{v}"' for v in variables)
-                query = f"SELECT SID as code, validdate as valid_time, {quoted_variables} FROM SYNOP {where}"
-                dfs.append(pd.read_sql(query, conn, index_col=["code", "valid_time"],
-                                       parse_dates={"valid_time": {"unit": "s"}}))
-                conn.close()
-
-            df = pd.concat(dfs).sort_index()
-            ds = df.to_xarray()
-            all_codes = ds["code"] if "code" in ds else ds.coords.get("code", ds["code"])
-            lon_values = codes_ds["longitude"].sel(code=ds["code"]).values
-            lat_values = codes_ds["latitude"].sel(code=ds["code"]).values
-            alt_values = codes_ds["altitude"].sel(code=ds["code"]).values
-            ds = ds.assign_coords(
-                longitude=("code", lon_values),
-                latitude=("code", lat_values),
-                altitude=("code", alt_values)
-            )
-            return ds.rename_dims({"code": "point_index"}).transpose("valid_time", "point_index")
-        return self._load_single()
-
-    def _load_single(self):
-        files = [self.files] if isinstance(self.files, str) else self.files
-
-        conn = sqlite3.connect(files[0])
-
-        if self.variables is None:
-            # Retrieve all variables
-            variables = [
-                var for var in pd.read_sql_query(
-                    "SELECT * FROM SYNOP LIMIT 0",
-                    conn
-                ).columns if var not in COORDS.values()
+        frames, variables = [], None
+        for f in files:
+            conn = sqlite3.connect(f)
+            variables = self.variables if self.variables is not None else [
+                v for v in pd.read_sql_query("SELECT * FROM SYNOP LIMIT 0", conn).columns if v not in COORDS.values()
             ]
-            print(variables)
-        else:
-            variables = self.variables
+            if self.variables is None and len(files) == 1:
+                print(variables)
+            where_clauses = []
+            start_date = self.kwargs.get("start_date")
+            end_date = self.kwargs.get("end_date")
+            if start_date:
+                where_clauses.append(f"validdate >= {int(pd.Timestamp(start_date).timestamp())}")
+            if end_date:
+                where_clauses.append(f"validdate < {int(pd.Timestamp(end_date).timestamp())}")
+            where = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
+            quoted_variables = ", ".join(f'"{v}"' for v in variables)
+            query = f"""
+                    SELECT SID as code, lat AS latitude, lon AS longitude, elev AS altitude, validdate as valid_time,
+                           {quoted_variables}
+                    FROM SYNOP
+                    {where}
+                """
+            frames.append(pd.read_sql(query, conn, parse_dates={"valid_time": {"unit": "s"}}))
+            conn.close()
+        df = pd.concat(frames, ignore_index=True)
 
-        # Read the SIDs
-        codes = pd.read_sql(
-            f"SELECT SID as code, MIN(lat) AS latitude, MIN(lon) AS longitude, elev as altitude FROM SYNOP GROUP BY SID",
-            conn,
-            index_col="code"
-        ).to_xarray()
-
-        # Optional date filtering (start_date / end_date as "YYYY-MM-DD" strings)
-        where_clauses = []
-        start_date = self.kwargs.get("start_date")
-        end_date   = self.kwargs.get("end_date")
-        if start_date:
-            where_clauses.append(f"validdate >= {int(pd.Timestamp(start_date).timestamp())}")
-        if end_date:
-            where_clauses.append(f"validdate < {int(pd.Timestamp(end_date).timestamp())}")
-        where = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
-
-        # Read the data
-        quoted_variables = ", ".join(f'"{v}"' for v in variables)
-        query = f"""
-                SELECT SID as code, validdate as valid_time, {quoted_variables}
-                FROM SYNOP
-                {where}
-            """
-        df = pd.read_sql(
-                query,
-                conn,
-                index_col=["code","valid_time"],
-                parse_dates={"valid_time": {"unit": "s"}}
-            )
-
-        ds = df.to_xarray()
-        lon_values = codes["longitude"].sel(code=ds["code"]).values
-        lat_values = codes["latitude"].sel(code=ds["code"]).values
-        alt_values = codes["altitude"].sel(code=ds["code"]).values
-
+        # one point per station position (sorted by code, so a station that never moved keeps its place)
+        positions = df[POSITION].drop_duplicates().sort_values(POSITION, na_position="last", kind="stable")
+        positions = positions.reset_index(drop=True)
+        positions["point_index"] = np.arange(len(positions))
+        moved = positions["code"][positions["code"].duplicated(keep=False)].unique()
+        if len(moved):
+            print(f"[harp-obstable] {len(moved)} stations reported from more than one position, one point per position: "
+                  f"{sorted(int(c) for c in moved)}")
+        df = df.merge(positions, on=POSITION, how="left")
+        ds = df.set_index(["point_index", "valid_time"])[variables].to_xarray().drop_vars("point_index")
         ds = ds.assign_coords(
-            longitude=("code", lon_values),
-            latitude=("code", lat_values),
-            altitude=("code", alt_values)
+            code=("point_index", positions["code"].values),
+            longitude=("point_index", positions["longitude"].values),
+            latitude=("point_index", positions["latitude"].values),
+            altitude=("point_index", positions["altitude"].values),
         )
-
-        return ds.rename_dims({"code":"point_index"}).transpose("valid_time","point_index")
-
-
+        if not len(moved):  # one point per station: `code` indexed, as the loader always gave it
+            ds = ds.set_xindex("code")
+        return ds.transpose("valid_time", "point_index")
