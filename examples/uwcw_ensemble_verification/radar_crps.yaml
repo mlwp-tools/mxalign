@@ -1,0 +1,81 @@
+# radar truth, crps: KNMI radar 6 h precipitation on the UWC-West grid (area mean), paper_v8 radar QC.
+# UWC-West 2 km ensemble verification (see README.md). Run: mxalign local --n_workers 8 --threads_per_worker 1 <this file>
+
+dates:                          # all run hours in one run (period 6h): the observation QC removes different cases per run hour
+  start: 2026-07-02T00:00:00
+  end: 2026-07-08T18:00:00
+  period: 6h
+  range: 144h
+  step: 6h
+
+datasets:
+  model:
+    loader: anemoi-inference       # anemoi-inference netcdf output, ens_size files per init (member 1..M), init after init
+    files:
+      - /path/to/forecasts/2026070200_mbr001.nc
+      - /path/to/forecasts/2026070200_mbr002.nc
+      - /path/to/forecasts/2026070200_mbr003.nc
+      - /path/to/forecasts/2026070200_mbr004.nc
+      - /path/to/forecasts/2026070200_mbr005.nc
+      # ... the next init times
+    ens_size: 5
+    variables: ["tp"]
+  radar:
+    loader: anemoi-datasets
+    files:
+      - /path/to/radar-rtcor-6h-uwcwest-areamean-2026-07-anemoi.zarr   # [tp, tp_max5m] on the UWC-West grid, see README.md
+    variables: ["tp", "tp_max5m"]  # m; tp_max5m = largest 5-minute value of the window (QC field)
+
+transformations:
+  clip:                          # forecast tp below 0 set to 0
+    datasets: [model]
+    variables: [tp]
+    min: 0.0
+  max_distance:                  # radar range: beyond ~180 km the product holds false zeros
+    datasets: [radar]
+    variables: [tp]
+    max_km: 175.0
+    sites:                       # lon, lat of the radars
+      Den Helder: [4.79061, 52.95279]
+      Herwijnen: [5.1381, 51.8369]
+      Jabbeke: [3.0642, 51.1917]
+      Helchteren: [5.4064, 51.0691]
+      Essen: [6.9669, 51.4055]
+      Borkum: [6.7482, 53.564]
+      Wideumont: [5.5056, 49.9134]
+      Neuheilenbach: [6.548328, 50.109657]
+  drop_where:                    # a 5-minute value above 50 mm in the window: artefact
+    datasets: [radar]
+    variables: [tp]
+    qc_variable: tp_max5m
+    above: 0.05
+  drop_dates:                    # radar artefact episode
+    datasets: [radar]
+    variables: [tp]
+    start: "2026-07-29T06"
+    end: "2026-07-30T06"
+
+alignment:
+  broadcast_nans: False
+  reference: radar
+  time:
+    return_as: forecast
+
+verification:
+  reference: radar
+  metrics:
+    fair_crps:                   # complete cases: obs and every member finite
+      function: mxalign.metrics.fair_crps
+      inputs:
+        fcst: forecast
+        obs: reference
+      reduce_dims: ["grid_index", "reference_time"]
+    n_cases:
+      function: mxalign.metrics.n_cases
+      inputs:
+        fcst: forecast
+        obs: reference
+      reduce_dims: ["grid_index", "reference_time"]
+  save:
+    method: to_netcdf
+    path: /path/to/results/radar_crps.nc

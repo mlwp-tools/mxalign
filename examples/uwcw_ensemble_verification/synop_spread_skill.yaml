@@ -1,0 +1,71 @@
+# synop truth, spread_skill: SYNOP stations (harp obstable sqlite), bilinear interpolation from the containing UWC-West cell.
+# UWC-West 2 km ensemble verification (see README.md). Run: mxalign local --n_workers 8 --threads_per_worker 1 <this file>
+
+dates:                          # all run hours in one run (period 6h): the observation QC removes different cases per run hour
+  start: 2026-07-02T00:00:00
+  end: 2026-07-08T18:00:00
+  period: 6h
+  range: 144h
+  step: 6h
+
+datasets:
+  model:
+    loader: anemoi-inference       # anemoi-inference netcdf output, ens_size files per init (member 1..M), init after init
+    files:
+      - /path/to/forecasts/2026070200_mbr001.nc
+      - /path/to/forecasts/2026070200_mbr002.nc
+      - /path/to/forecasts/2026070200_mbr003.nc
+      - /path/to/forecasts/2026070200_mbr004.nc
+      - /path/to/forecasts/2026070200_mbr005.nc
+      # ... the next init times
+    ens_size: 5
+    variables: ["2t", "10u", "10v", "msl"]
+  synop:
+    loader: harp-obstable          # each report keeps its station position (a station that moved gets one point per position)
+    files:
+      - /path/to/synop-lsd-obstable-2026-07-10.sqlite
+    variables: ["2t", "10si", "msl"]   # K, m/s, Pa
+
+transformations:
+  lapse_rate_grid:               # 2t height correction: T_fc + 0.0065 * (z_grid@station - station elevation),
+    datasets: [model]            # done as 2t_grid += gamma * orography here ...
+    orography_file: /path/to/uwcwest-an-oper-0001-2p0km-2026-07-01to2026-07-31-6h-mbr000.zarr   # constant field 'orog' (m)
+    variable: "2t"
+    gamma: 0.0065
+  lapse_rate_obs:                # ... and 2t_obs += gamma * elevation here (no elevation -> 2t NaN)
+    datasets: [synop]
+    variable: "2t"
+    gamma: 0.0065
+  uv_to_speed:                   # 10si per member on the native grid, before the interpolation
+    datasets: [model]
+    u: 10u
+    v: 10v
+    speed: 10si
+  mask_ranges:                   # observation QC: 10si <= 50 m/s, msl 960-1050 hPa
+    datasets: [synop]
+    ranges:
+      "10si": [null, 50.0]
+      "msl": [96000.0, 105000.0]
+
+alignment:
+  broadcast_nans: False
+  reference: synop
+  time:
+    return_as: forecast
+  space:
+    interpolation:
+      method: bilinear_cell       # 4 corners of the containing cell; stations in no cell are dropped
+      shape: [1609, 1909]         # rows, columns of the UWC-West 2 km grid (row-major grid_index)
+
+verification:
+  reference: synop
+  metrics:
+    unbiased_spread_skill:       # curves spread, rmse, unbiased_rmse = sqrt(rmse^2 - spread^2/M), ratio spread/unbiased_rmse
+      function: mxalign.metrics.unbiased_spread_skill
+      inputs:
+        observations: reference
+        forecasts: forecast
+      dim: ["point_index", "reference_time"]
+  save:
+    method: to_netcdf
+    path: /path/to/results/synop_spread_skill.nc
