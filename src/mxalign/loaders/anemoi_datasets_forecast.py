@@ -84,7 +84,8 @@ class AnemoiDatasetsForecastLoader(BaseLoader):
         return ds.chunk(chunks)
 
     def _load_run(self, path):
-        da = _postprocess(xr.open_zarr(path, consolidated=False))  # (valid_time, variable, grid_index)
+        # mask_and_scale=False: coordinates have zarr fill_value 0.0, CF masking would make lon 0 / lat 0 NaN
+        da = _postprocess(xr.open_zarr(path, consolidated=False, mask_and_scale=False))  # (valid_time, variable, grid_index)
         if self.variables:
             missing = [v for v in self.variables if v not in da["variable"].values]
             if missing:

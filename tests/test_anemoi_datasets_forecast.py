@@ -26,7 +26,7 @@ def _value(run, member, t, v):
     return 1000.0 * run + 100.0 * member + 10.0 * t + v
 
 
-def _write_run(folder, run, member, first, n_dates=4):
+def _write_run(folder, run, member, first, n_dates=4, lats=(50.0, 51.0, 52.0), lons=(1.0, 2.0, 3.0)):
     dates = pd.date_range(first, periods=n_dates, freq="6h").values.astype("datetime64[s]")
     data = np.empty((n_dates, len(VARIABLES), 1, N_CELLS), dtype=np.float32)
     for t in range(n_dates):
@@ -36,13 +36,15 @@ def _write_run(folder, run, member, first, n_dates=4):
         {
             "data": (("time", "variable", "ensemble", "cell"), data),
             "dates": (("time",), dates),
-            "latitudes": (("cell",), np.array([50.0, 51.0, 52.0])),
-            "longitudes": (("cell",), np.array([1.0, 2.0, 3.0])),
+            "latitudes": (("cell",), np.array(lats)),
+            "longitudes": (("cell",), np.array(lons)),
         },
         attrs={"variables": VARIABLES},
     )
     path = Path(folder) / f"run{run}_mbr{member}.zarr"
-    ds.to_zarr(path, mode="w", consolidated=False)
+    # as in anemoi-datasets zarrs: coordinates with zarr fill_value 0.0, data with fill_value NaN
+    encoding = {"latitudes": {"_FillValue": 0.0}, "longitudes": {"_FillValue": 0.0}, "data": {"_FillValue": np.nan}}
+    ds.to_zarr(path, mode="w", consolidated=False, encoding=encoding)
     return str(path)
 
 
@@ -85,6 +87,21 @@ def test_deterministic_without_ens_size():
         ds = load("anemoi-datasets-forecast", files, variables=["2t"], reference_offset="6h")
         assert "member" not in ds.dims and ds.sizes["reference_time"] == 3
         assert properties_from_attrs(ds).uncertainty == Uncertainty.DETERMINISTIC
+
+
+def test_zero_coordinates_are_not_masked():
+    # anemoi-datasets zarrs have fill_value 0.0 on latitudes/longitudes: a point at lon 0 or lat 0 (e.g. the N320
+    # points on the Greenwich meridian) must keep its coordinate, not become NaN (both anemoi-datasets loaders)
+    with tempfile.TemporaryDirectory() as tmp:
+        files = [_write_run(tmp, 0, m, "2026-07-01T00", lats=(0.0, 51.0, -30.0), lons=(0.0, 359.71875, 0.0))
+                 for m in range(2)]
+        ds = load("anemoi-datasets-forecast", files, variables=["2t"], ens_size=2, reference_offset="6h")
+        assert np.array_equal(ds["latitude"].values, np.float32([0.0, 51.0, -30.0])), ds["latitude"].values
+        assert np.array_equal(ds["longitude"].values, np.float32([0.0, 359.71875, 0.0])), ds["longitude"].values
+        obs = load("anemoi-datasets", files[0], variables=["2t"])
+        assert np.array_equal(obs["latitude"].values, np.float32([0.0, 51.0, -30.0])), obs["latitude"].values
+        assert np.array_equal(obs["longitude"].values, np.float32([0.0, 359.71875, 0.0])), obs["longitude"].values
+        assert np.all(np.isfinite(ds["2t"].values)) and np.all(np.isfinite(obs["2t"].values))
 
 
 def _raises(fn, text):

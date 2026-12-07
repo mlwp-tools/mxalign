@@ -50,15 +50,17 @@ class AnemoiDatasetsLoader(BaseLoader):
 
     def _load(self):
 
+        # mask_and_scale=False: anemoi-datasets zarrs store latitudes/longitudes with fill_value 0.0, so CF masking
+        # would turn every point at exactly 0 deg (e.g. the 640 N320 points on the Greenwich meridian) into NaN.
         if isinstance(self.files, list):
             dss = [
-                xr.open_zarr(file, consolidated=False) 
+                xr.open_zarr(file, consolidated=False, mask_and_scale=False)
                 for file in self.files
             ]
             dss_postproc = [_postprocess(ds) for ds in dss]
             ds_postproc = xr.concat(dss_postproc, dim="valid_time")
         else:
-            ds = xr.open_zarr(self.files,consolidated=False)
+            ds = xr.open_zarr(self.files, consolidated=False, mask_and_scale=False)
             ds_postproc = _postprocess(ds)
              
         if self.variables:
