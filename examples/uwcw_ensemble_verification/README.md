@@ -10,7 +10,7 @@ finite. Replace the `/path/to/...` entries with your files and run:
 |---|---|---|---|
 | `analysis_crps.yaml`, `analysis_spread_skill.yaml` | UWC-West analysis member 0 (same grid) | 2t, 10si, msl | fair CRPS + n_cases; spread, RMSE, unbiased RMSE, spread / unbiased RMSE |
 | `synop_crps.yaml`, `synop_spread_skill.yaml` | SYNOP stations (harp obstable) | 2t, 10si, msl | same |
-| `radar_crps.yaml`, `radar_spread_skill.yaml` | KNMI radar, 6 h precipitation on the grid | tp | same |
+| `radar_crps.yaml`, `radar_spread_skill.yaml` | KNMI radar (MFBS), 6 h precipitation on the grid | tp | same |
 
 Scores are pooled over all inits and points of a lead time (`reduce_dims: [grid_index or point_index, reference_time]`).
 Units stay native (K, m/s, Pa, m); convert at plot time. `unbiased_rmse = sqrt(rmse^2 - spread^2 / M)` and the ratio
@@ -37,20 +37,27 @@ Units stay native (K, m/s, Pa, m); convert at plot time. `unbiased_rmse = sqrt(r
 **Radar (tp, 6 h accumulation)**
 - The radar value at date t is the accumulation over (t - 6 h, t], compared with the forecast at init + lead (no lead 0).
 - Forecast tp below 0 is set to 0 (`clip`).
-- `max_distance`: cells farther than 175 km from the 8 radars are dropped (beyond ~180 km the product holds false zeros).
+- `select_points`: only the cells of the radar mask are scored, on both datasets (see Data). The mask is a fixed list of
+  cells, chosen from the radar data alone.
 - `drop_where`: a cell's window is dropped if any of its radar pixels has a 5-minute value above 50 mm (`tp_max5m > 0.05` m).
-- `drop_dates`: every window from 2026-07-29 06Z to 2026-07-30 06Z is dropped (artefact episode).
-- Windows with missing 5-minute files are kept (as in the reference paper scores).
+- `mask_ranges`: a 6 h total above 200 mm (`tp > 0.2` m) is dropped.
+- Windows with missing 5-minute files keep their partial total; no date is dropped.
 
 ## Data
 
 - **Forecasts**: anemoi-inference netcdf output, `ens_size` files per init time (members 1..M), init after init.
 - **Analysis**: anemoi-datasets zarr of the UWC-West analysis member 0 on the forecast grid (also the orography source).
 - **SYNOP**: harp obstable sqlite, table `SYNOP` with `SID, lat, lon, elev, validdate, 2t, 10si, msl` (K, m/s, Pa).
-- **Radar**: an anemoi-datasets zarr on the forecast grid with two variables, in m:
-  - `tp`: 6 h total of the KNMI RTCOR 5-minute radar, area mean of the 1 km pixels nearest to each grid point, NaN unless
-    the point has at least 3 pixels, all valid;
-  - `tp_max5m`: the largest 5-minute value over the point's pixels in the window (QC field, NaN where no radar);
+- **Radar**: one anemoi-datasets zarr per month on the forecast grid, with two variables in m. The file holds raw values;
+  every filter is applied at score time.
+  - `tp`: 6 h total of the KNMI MFBS 5-minute radar (`rad_nl25_rac_mfbs_5min`: Dutch radars, climatological gauge
+    adjustment). It is remapped conservatively from the 1 km pixels to the 2 km cells and is NaN unless valid pixels cover
+    the whole cell.
+  - `tp_max5m`: the largest 5-minute value over the cell's pixels in the window (QC field, NaN where `tp` is NaN).
   - `dates` as `datetime64[s]` (end of the window), the grid's exact float64 latitudes / longitudes, and the dataset
     attributes anemoi-datasets needs (`frequency`, `start_date`, `end_date`, `variables`, `variables_metadata` with
     `tp: {process: accumulation, period: [0h, 6h]}`).
+- **Radar mask** (`points_file` of `select_points`): a .npz with the float64 `latitudes` and `longitudes` of the scored
+  cells, copied from the grid. The cells are UWC-West land (`lsm > 0.5`), within 175 km of a radar, outside England, with
+  radar data in every month, minus the beam-blockage cells. The beam-blockage cells are lines of too little MFBS
+  precipitation seen from a radar, found on the 2020-2023 MFBS mean. July 2026: 7,196 cells.

@@ -1,4 +1,4 @@
-# radar truth, spread_skill: KNMI radar 6 h precipitation on the UWC-West grid (area mean), paper_v8 radar QC.
+# radar truth, spread_skill: KNMI radar 6 h precipitation (MFBS, gauge-adjusted) on the UWC-West grid, MFBS radar QC.
 # UWC-West 2 km ensemble verification (see README.md). Run: mxalign local --n_workers 8 --threads_per_worker 1 <this file>
 
 dates:                          # all run hours in one run (period 6h): the observation QC removes different cases per run hour
@@ -23,37 +23,25 @@ datasets:
   radar:
     loader: anemoi-datasets
     files:
-      - /path/to/radar-rtcor-6h-uwcwest-areamean-2026-07-anemoi.zarr   # [tp, tp_max5m] on the UWC-West grid, see README.md
+      - /path/to/radar-mfbs-6h-uwcwest-conservative-2026-07-anemoi.zarr   # [tp, tp_max5m] on the UWC-West grid, see README.md
     variables: ["tp", "tp_max5m"]  # m; tp_max5m = largest 5-minute value of the window (QC field)
 
 transformations:
+  select_points:                 # the scored cells (README.md, radar mask): NL land, <= 175 km, beam-blockage cells removed
+    datasets: [model, radar]
+    points_file: /path/to/mfbs_mask_beam.npz
   clip:                          # forecast tp below 0 set to 0
     datasets: [model]
     variables: [tp]
     min: 0.0
-  max_distance:                  # radar range: beyond ~180 km the product holds false zeros
-    datasets: [radar]
-    variables: [tp]
-    max_km: 175.0
-    sites:                       # lon, lat of the radars
-      Den Helder: [4.79061, 52.95279]
-      Herwijnen: [5.1381, 51.8369]
-      Jabbeke: [3.0642, 51.1917]
-      Helchteren: [5.4064, 51.0691]
-      Essen: [6.9669, 51.4055]
-      Borkum: [6.7482, 53.564]
-      Wideumont: [5.5056, 49.9134]
-      Neuheilenbach: [6.548328, 50.109657]
   drop_where:                    # a 5-minute value above 50 mm in the window: artefact
     datasets: [radar]
     variables: [tp]
     qc_variable: tp_max5m
     above: 0.05
-  drop_dates:                    # radar artefact episode
+  mask_ranges:                   # 6 h total above 200 mm: artefact
     datasets: [radar]
-    variables: [tp]
-    start: "2026-07-29T06"
-    end: "2026-07-30T06"
+    ranges: {tp: [null, 0.2]}
 
 alignment:
   broadcast_nans: False
