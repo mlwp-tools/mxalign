@@ -1,4 +1,4 @@
-# radar truth, spread_skill: KNMI radar 6 h precipitation (MFBS, gauge-adjusted) on the UWC-West grid, MFBS radar QC.
+# radar truth, spread_skill: KNMI radar 6 h precipitation (RFCOR) on the UWC-West grid, NL land cells, radar QC.
 # UWC-West 2 km ensemble verification (see README.md). Run: mxalign local --n_workers 8 --threads_per_worker 1 <this file>
 
 dates:                          # all run hours in one run (period 6h): the observation QC removes different cases per run hour
@@ -23,13 +23,13 @@ datasets:
   radar:
     loader: anemoi-datasets
     files:
-      - /path/to/radar-mfbs-6h-uwcwest-conservative-2026-07-anemoi.zarr   # [tp, tp_max5m] on the UWC-West grid, see README.md
+      - /path/to/radar-rfcor-6h-uwcwest-conservative-2026-07-anemoi.zarr   # [tp, tp_max5m] on the UWC-West grid, see README.md
     variables: ["tp", "tp_max5m"]  # m; tp_max5m = largest 5-minute value of the window (QC field)
 
 transformations:
-  select_points:                 # the scored cells (README.md, radar mask): NL land, <= 175 km, beam-blockage cells removed
+  select_points:                 # the scored cells (README.md, radar mask): NL land, <= 175 km
     datasets: [model, radar]
-    points_file: /path/to/mxalign/examples/uwcw_ensemble_verification/radar_masks/mfbs_mask_beam.npz
+    points_file: /path/to/mxalign/examples/uwcw_ensemble_verification/radar_masks/rfcor_nl_land.npz
   clip:                          # forecast tp below 0 set to 0
     datasets: [model]
     variables: [tp]

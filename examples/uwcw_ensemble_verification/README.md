@@ -10,7 +10,7 @@ finite. Replace the `/path/to/...` entries with your files and run:
 |---|---|---|---|
 | `analysis_crps.yaml`, `analysis_spread_skill.yaml` | UWC-West analysis member 0 (same grid) | 2t, 10si, msl | fair CRPS + n_cases; spread, RMSE, unbiased RMSE, spread / unbiased RMSE |
 | `synop_crps.yaml`, `synop_spread_skill.yaml` | SYNOP stations (harp obstable) | 2t, 10si, msl | same |
-| `radar_crps.yaml`, `radar_spread_skill.yaml` | KNMI radar (MFBS), 6 h precipitation on the grid | tp | same |
+| `radar_crps.yaml`, `radar_spread_skill.yaml` | KNMI radar (RFCOR), 6 h precipitation on the grid | tp | same |
 
 Scores are pooled over all inits and points of a lead time (`reduce_dims: [grid_index or point_index, reference_time]`).
 Units stay native (K, m/s, Pa, m); convert at plot time. `unbiased_rmse = sqrt(rmse^2 - spread^2 / M)` and the ratio
@@ -50,8 +50,8 @@ Units stay native (K, m/s, Pa, m); convert at plot time. `unbiased_rmse = sqrt(r
 - **SYNOP**: harp obstable sqlite, table `SYNOP` with `SID, lat, lon, elev, validdate, 2t, 10si, msl` (K, m/s, Pa).
 - **Radar**: one anemoi-datasets zarr per month on the forecast grid, with two variables in m. The file holds raw values;
   every filter is applied at score time.
-  - `tp`: 6 h total of the KNMI MFBS 5-minute radar (`rad_nl25_rac_mfbs_5min`: Dutch radars, climatological gauge
-    adjustment). It is remapped conservatively from the 1 km pixels to the 2 km cells and is NaN unless valid pixels cover
+  - `tp`: 6 h total of the KNMI RFCOR 5-minute radar (`nl_rdr_data_rfcor_5m`: final reanalysis of the 8-radar NL/BE/DE
+    composite). It is remapped conservatively from the 1 km pixels to the 2 km cells and is NaN unless valid pixels cover
     the whole cell.
   - `tp_max5m`: the largest 5-minute value over the cell's pixels in the window (QC field, NaN where `tp` is NaN).
   - `dates` as `datetime64[s]` (end of the window), the grid's exact float64 latitudes / longitudes, and the dataset
@@ -59,10 +59,10 @@ Units stay native (K, m/s, Pa, m); convert at plot time. `unbiased_rmse = sqrt(r
     `tp: {process: accumulation, period: [0h, 6h]}`).
 - **Radar mask** (`points_file` of `select_points`): a .npz with the float64 `latitudes` and `longitudes` of the scored
   cells, copied from the grid. The cells are UWC-West land (`lsm > 0.5`), within 175 km of a radar, outside England, with
-  radar data in every month, minus the beam-blockage cells. The beam-blockage cells are lines of too little MFBS
-  precipitation seen from a radar, found on the 2020-2023 MFBS mean. July 2026: 7,196 cells. Shipped here as
-  `radar_masks/mfbs_mask_beam.npz` (also holds `grid_index`, the cell index on the UWC-West grid).
-- **Other radar reference (RFCOR)**: to score against the KNMI RFCOR radar (`nl_rdr_data_rfcor_5m`, final reanalysis of
-  the 8-radar NL/BE/DE composite) instead, change only two paths in the radar configs: `radar` to the RFCOR zarr (same
-  layout, same `tp` and `tp_max5m`) and `points_file` to `radar_masks/rfcor_nl_land.npz`, the same cells without the
-  beam-blockage cut (7,878 cells, containing the 7,196). `clip`, `drop_where` and `mask_ranges` stay as they are.
+  radar data in every month: 7,878 cells. Shipped here as `radar_masks/rfcor_nl_land.npz` (also holds `grid_index`, the
+  cell index on the UWC-West grid).
+- **Other radar reference (MFBS)**: to score against the KNMI MFBS radar (`rad_nl25_rac_mfbs_5min`, Dutch radars,
+  climatological gauge adjustment) instead, change only two paths in the radar configs: `radar` to the MFBS zarr (same
+  layout, same `tp` and `tp_max5m`) and `points_file` to `radar_masks/mfbs_mask_beam.npz`: the same cells minus the MFBS
+  beam-blockage cells, lines of too little MFBS precipitation seen from a radar, found on the 2020-2023 MFBS mean (7,196
+  cells). `clip`, `drop_where` and `mask_ranges` stay as they are.
