@@ -29,7 +29,7 @@ datasets:
 transformations:
   select_points:                 # the scored cells (README.md, radar mask): NL land, <= 175 km, beam-blockage cells removed
     datasets: [model, radar]
-    points_file: /path/to/mfbs_mask_beam.npz
+    points_file: /path/to/mxalign/examples/uwcw_ensemble_verification/radar_masks/mfbs_mask_beam.npz
   clip:                          # forecast tp below 0 set to 0
     datasets: [model]
     variables: [tp]
