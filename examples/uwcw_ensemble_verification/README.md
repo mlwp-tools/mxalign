@@ -61,3 +61,7 @@ Units stay native (K, m/s, Pa, m); convert at plot time. `unbiased_rmse = sqrt(r
   cells, copied from the grid. The cells are UWC-West land (`lsm > 0.5`), within 175 km of a radar, outside England, with
   radar data in every month, minus the beam-blockage cells. The beam-blockage cells are lines of too little MFBS
   precipitation seen from a radar, found on the 2020-2023 MFBS mean. July 2026: 7,196 cells.
+- **Other radar reference (RFCOR)**: to score against the KNMI RFCOR radar (`nl_rdr_data_rfcor_5m`, final reanalysis of
+  the 8-radar NL/BE/DE composite) instead, change only two paths in the radar configs: `radar` to the RFCOR zarr (same
+  layout, same `tp` and `tp_max5m`) and `points_file` to a mask of the same cells without the beam-blockage cut
+  (July 2026: 7,878 cells, containing the 7,196). `clip`, `drop_where` and `mask_ranges` stay as they are.
